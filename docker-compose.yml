@@ -1,0 +1,15 @@
+version: '3'
+
+services:
+  traffic-monitor:
+    build: .
+    container_name: traffic-monitor
+    ports:
+      - "3000:3000"
+    environment:
+      - TZ=Asia/Shanghai
+      - PORT=3000
+      - ACCOUNTS_JSON=[{"name":"1111量","url":"https://justmysocks6.net/xxxxxxxxxxxxxxxxxxxxxxxxx"},{"name":"222222","url":"https://justmysocks6.net/xxxxxxxxxxx"}]
+    volumes:
+      - ./data:/app/data
+    restart: always
