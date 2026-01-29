@@ -24,6 +24,13 @@ JMS流量监控
 | :--- | :--- |
 | `ACCOUNTS_JSON` | `[{"name":"名称","url":"https://..."}]` |
 
+## 功能特点
+- **多账号支持**：支持配置多个 JMS API 链接进行监控。
+- **每日用量图表**：展示最近 7 天的流量使用趋势柱状图。
+- **本月热力图**：新增 GitHub 风格的月度流量热力图，直观查看每日用量强度。
+- **永久历史记录**：自动记录并永久保存每日流量数据，不再仅限于 30 天。
+- **智能计算**：自动处理重置日逻辑，计算剩余日均可用流量。
+
 ## 如何部署
 
 ### 1. 使用 Docker Run
@@ -41,7 +48,6 @@ docker run -d \
 
 ### 2. 使用 Docker Compose
 ```yaml
-version: '3'
 services:
   traffic-monitor:
     image: bbblq/jms-traffic-monitor:latest

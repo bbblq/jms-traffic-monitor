@@ -77,7 +77,7 @@ export default {
                     percent: ((usedBytes / totalBytes) * 100).toFixed(2),
                     todayUsed: (todayUsed / 1e9).toFixed(2), // 转换为 GB
                     dailyAvgRemaining: dailyAvgRemainingGB, // Add this field
-                    history: history.slice(-7), // 仅显示最近7天
+                    history: history, // Return full history (no limit)
                     resetDay: data.bw_reset_day_of_month
                 };
             }));
@@ -106,7 +106,8 @@ export default {
             if (idx !== -1) history[idx].used = data.bw_counter_b;
             else history.push({ date: dateLabel, used: data.bw_counter_b });
 
-            await env.JMS_STATS.put(kvKey, JSON.stringify(history.slice(-31)));
+            // Remove .slice(-31) for permanent storage
+            await env.JMS_STATS.put(kvKey, JSON.stringify(history));
         }
     }
 };
@@ -114,12 +115,77 @@ export default {
 function generateHTML(results) {
     const cards = results.map((item, index) => {
         // 计算柱状图各点间的差值（每日用量）
-        const labels = item.history.map(h => h.date);
-        const dataPoints = item.history.map((h, i, arr) => {
+        const rawLabels = item.history.map(h => h.date);
+        const rawDataPoints = item.history.map((h, i, arr) => {
             if (i === 0) return 0;
             let diff = h.used - arr[i - 1].used;
             return Math.max(0, diff / 1e9).toFixed(2);
         });
+
+        // Ensure we display ONLY the last 7 days for the chart.
+        let labels, dataPoints;
+        if (rawLabels.length > 7) {
+            labels = rawLabels.slice(-7);
+            dataPoints = rawDataPoints.slice(-7);
+        } else {
+            labels = rawLabels;
+            dataPoints = rawDataPoints;
+        }
+
+        // --- Heatmap Logic ---
+        // 1. Use actual history
+        const fullHistory = item.history;
+
+        // 2. Map Date -> Daily Usage
+        const usageMap = {};
+        fullHistory.forEach((h, i) => {
+            if (i === 0) return;
+            // Calculate diff from previous day
+            const prev = fullHistory[i - 1];
+            const diff = h.used - prev.used;
+            const usageGB = diff < 0 ? h.used / 1e9 : diff / 1e9;
+            usageMap[h.date] = Math.max(0, usageGB);
+        });
+
+        // 3. Generate Calendar Grid for Current Month
+        const now = new Date();
+        const year = now.getFullYear();
+        const month = now.getMonth(); // 0-indexed
+
+        // First day of current month
+        const daysInMonth = new Date(year, month + 1, 0).getDate();
+        const firstDayOfWeek = new Date(year, month, 1).getDay(); // 0 = Sunday
+
+        let heatmapHTML = `<div class="calendar-container">
+            <div class="calendar-header">本月热力图 (${month + 1}月)</div>
+            <div class="calendar-grid">`;
+
+        // Empty cells for offset
+        for (let i = 0; i < firstDayOfWeek; i++) {
+            heatmapHTML += `<div class="day-cell" style="opacity: 0; pointer-events: none;"></div>`;
+        }
+
+        // Day cells
+        for (let day = 1; day <= daysInMonth; day++) {
+            // Format date key to match history "MM-DD"
+            const dateObj = new Date(year, month, day);
+            const dateKey = new Intl.DateTimeFormat('zh-CN', {
+                month: '2-digit', day: '2-digit', timeZone: 'Asia/Shanghai'
+            }).format(dateObj).replace('/', '-');
+
+            const val = usageMap[dateKey] || 0;
+
+            // Determine color scale
+            let scaleClass = 'scale-0';
+            if (val > 0) scaleClass = 'scale-1';
+            if (val > 2) scaleClass = 'scale-2';
+            if (val > 5) scaleClass = 'scale-3';
+            if (val > 10) scaleClass = 'scale-4';
+
+            const tooltip = `${dateKey}: ${val.toFixed(2)} GB`;
+            heatmapHTML += `<div class="day-cell ${scaleClass}" data-tooltip="${tooltip}"></div>`;
+        }
+        heatmapHTML += `</div></div>`;
 
         return `
       <div class="card">
@@ -137,6 +203,7 @@ function generateHTML(results) {
           <div><div class="label">重置日期</div><b>每月${item.resetDay}号</b></div>
         </div>
         <canvas id="chart-${index}" height="180"></canvas>
+        ${heatmapHTML}
       </div>
        <script>
         (function() {
@@ -223,5 +290,38 @@ function generateHTML(results) {
       .stat-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; font-size: 0.75rem; margin-bottom: 15px; }
       .label { color: #999; margin-bottom: 2px; }
       b { color: #333; font-size: 0.8rem; display: block; word-break: break-all; }
+      .calendar-container { margin-top: 20px; border-top: 1px solid #f0f0f0; padding-top: 15px; }
+      .calendar-header { font-size: 0.9rem; font-weight: bold; margin-bottom: 8px; color: #333; }
+      .calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+      .day-cell { 
+        aspect-ratio: 1; 
+        border-radius: 3px; 
+        background: #ebedf0; 
+        border: 1px solid #ddd; /* Add a subtle border for empty days visibility */
+        position: relative; 
+        cursor: pointer;
+      }
+      .day-cell:hover::after {
+        content: attr(data-tooltip);
+        position: absolute;
+        bottom: 100%;
+        left: 50%;
+        transform: translateX(-50%);
+        background: rgba(0,0,0,0.8);
+        color: white;
+        padding: 4px 8px;
+        border-radius: 4px;
+        font-size: 0.75rem;
+        white-space: nowrap;
+        pointer-events: none;
+        z-index: 10;
+        margin-bottom: 5px;
+      }
+      .scale-0 { background-color: #ebedf0; border-color: transparent; }
+      .scale-1 { background-color: #9be9a8; border-color: transparent; }
+      .scale-2 { background-color: #40c463; border-color: transparent; }
+      .scale-3 { background-color: #30a14e; border-color: transparent; }
+      .scale-4 { background-color: #216e39; border-color: transparent; }
+      .month-label { font-size: 0.8rem; color: #666; margin-bottom: 5px; display: block; text-align: right;}
     </style></head><body><div class="container">${cards}</div></body></html>`;
 }
